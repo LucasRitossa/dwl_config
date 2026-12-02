@@ -17,6 +17,9 @@ frozen on the `laptop` branch.
 | `xdg-desktop-portal-wlr/config` | Screencast chooser: `none`, so the single output captures without a dialog. |
 | `dwl-run` | Session launcher: environment, user services, output mode, dwl + bar. |
 | `refresh-mode` | Re-applies DP-1's 240Hz mode; called by `dwl-run` and `Super+Shift+F`. |
+| `audio-switch` | `Super+S`: moves desktop audio between the Yeti and the Sonos speakers. |
+| `sonos-menu` | `Super+Shift+S`: fuzzel menus for Sonos volume, playback and grouping. |
+| `pipewire/pipewire.conf.d/50-raop.conf` | AirPlay sinks for the Sonos speakers (needs `pipewire-zeroconf`). |
 | `spotify-notify` | mako popup with the album cover when the Spotify track changes. |
 | `mako/config` | Notification theme: Nordic palette, 62px icons. |
 
@@ -37,8 +40,9 @@ directly. On top of upstream:
 - floating rules for `flameshot` and `qemu-system-x86_64`
 - media keys, screenshots via `grim` + `slurp` + `wl-copy`, lock via `swaylock`,
   and tag keys `Super+1..9`
-- `Super+Return` → `kitty`, `Super+D` → `fuzzel`, `Super+Shift+F` → reapply the
-  240Hz mode (see *Monitor rules* below)
+- `Super+Return` → `kitty`, `Super+D` → `fuzzel`, `Super+S` → `audio-switch`
+  (desktop audio output), `Super+Shift+S` → `sonos-menu`, `Super+Shift+F` →
+  reapply the 240Hz mode (see *Monitor rules* below)
 
 Desktop-specific choices:
 
@@ -202,6 +206,44 @@ makoctl reload
 `curl`, `libnotify` (`notify-send`) and an icon theme that has `spotify`
 (Papirus is the fallback path); all are in the runtime packages below.
 
+## Sonos
+
+Two small front-ends for the three Sonos speakers (Era 300 *Den*, Era 100 *Den 2*,
+Move 2), so neither needs the Sonos app. Both are fuzzel/`fuzzel --dmenu` based
+and bound in `dwl/config.h`.
+
+`audio-switch` (`Super+S`) cycles the default output: Yeti → Den → Den 2 →
+Move 2 → Yeti. It filters sinks to the Yeti and `raop_sink.*`, so HDMI outputs
+are skipped, and it moves every running sink-input to the new output because
+`pactl set-default-sink` only affects new streams. A RAOP sink that is still at
+100% is dropped to 15% first: PipeWire sends its sink volume to the speaker as
+the speaker's volume when a stream starts, and a newly discovered Sonos sink
+starts at 100%.
+
+`sonos-menu` (`Super+Shift+S`) drives `soco-cli`: speaker → action, with a join
+menu when grouping. State comes from one `sonos -l _all_ info` call (~600ms),
+cached in `$XDG_RUNTIME_DIR` for the sub-menus; `-l` uses soco-cli's cached
+speaker list, so build it once with `sonos-discover`. Volume entries route by
+owner: while the speaker's AirPlay sink is `RUNNING`, PipeWire owns the volume
+(it re-sends its level at every stream start), so they call `pactl`; otherwise
+they call `sonos rv`, the only path that reaches an idle speaker.
+
+Known wrinkle: those two volume owners do not sync. Setting volume through
+Sonos while nothing is streaming leaves the sink at its old level, and the next
+desktop stream snaps the speaker back to it. While streaming, the volume keys
+are authoritative.
+
+AirPlay outputs need `pipewire-zeroconf` (the module is not in `pipewire`) and a
+running `avahi-daemon`:
+
+```sh
+install -Dm 644 pipewire/pipewire.conf.d/50-raop.conf \
+    "$HOME/.config/pipewire/pipewire.conf.d/50-raop.conf"
+```
+
+`soco-cli` comes from pipx (`pipx install soco-cli`); it installs the `sonos`
+command into `~/.local/bin`.
+
 ## dwl-run
 
 Starts the session. It sets the Wayland/EGL environment, starts `pipewire`,
@@ -249,6 +291,8 @@ install -m 755 dwl-run "$HOME/.local/bin/dwl-run"
 install -m 755 refresh-mode "$HOME/.local/bin/refresh-mode"
 install -m 755 somebar-clock "$HOME/.local/bin/somebar-clock"
 install -m 755 spotify-notify "$HOME/.local/bin/spotify-notify"
+install -m 755 audio-switch "$HOME/.local/bin/audio-switch"
+install -m 755 sonos-menu "$HOME/.local/bin/sonos-menu"
 ```
 
 ## Packages
@@ -260,7 +304,8 @@ Build: `wlroots0.20` (pkg-config name `wlroots-0.20`), `libinput`, `libxkbcommon
 Runtime: `xorg-xwayland`, `kitty`, `fuzzel`, `grim`, `slurp`, `wl-clipboard`,
 `swaylock`, `papirus-icon-theme`, `wlr-randr`, `mako`, `swaybg`, `wtype`
 (clickable tags), `xdg-desktop-portal-wlr`, `playerctl`, `brightnessctl`,
-`curl`, `libnotify`.
+`curl`, `libnotify`, `pipewire-zeroconf`, `avahi`, and `soco-cli` via
+`pipx` (Sonos control).
 
 ## Boot
 

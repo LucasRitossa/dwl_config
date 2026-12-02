@@ -187,6 +187,10 @@ keys = r'''static const Key keys[] = {
 	{ 0, XKB_KEY_XF86AudioPlay,         spawn, SHCMD("playerctl play-pause") },
 	{ 0, XKB_KEY_XF86AudioNext,         spawn, SHCMD("playerctl next") },
 	{ 0, XKB_KEY_XF86AudioPrev,         spawn, SHCMD("playerctl previous") },
+	/* desktop audio: Super+S cycles the output (Yeti -> Sonos -> ...),
+	 * Super+Shift+S opens the Sonos menu (volume, playback, grouping). */
+	{ MODKEY,                    XKB_KEY_s,           spawn,            SHCMD("audio-switch") },
+	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_s,           spawn,            SHCMD("sonos-menu") },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_l, spawn, SHCMD("swaylock -f") },
 	{ 0, XKB_KEY_Print, spawn, SHCMD("grim -g \"$(slurp)\" - | wl-copy") },
 

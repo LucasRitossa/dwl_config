@@ -1,0 +1,117 @@
+#!/bin/sh
+# fuzzel front-end for soco-cli: pick a Sonos speaker, then act on it.
+#
+# Three menus, each a separate fuzzel run: speakers -> actions -> join target.
+# `sonos -l _all_ info` costs ~600ms and has everything needed, so it runs once
+# and is cached in $XDG_RUNTIME_DIR for the sub-menus. -l uses soco-cli's cached
+# speaker list (build it with `sonos-discover`); without it every call rediscovers.
+#
+# Volume has two possible owners. While desktop audio is streaming, PipeWire
+# pushes its own sink volume to the speaker when the stream starts and on every
+# volume-key press, so the menu must go through pactl to stay in sync. Otherwise
+# the Sonos API (soco-cli) is the only path that reaches the speaker.
+#
+# Grouping never touches audio routing: `group X` makes X the coordinator.
+#
+# Bound to Super+Shift+S in dwl/config.h.
+set -u
+
+status=${SONOS_MENU_STATUS:-${XDG_RUNTIME_DIR:-/tmp}/sonos-menu.status}
+
+pick() {  # pick PROMPT MESG  (stdin: "id<TAB>label"), prints the id
+	fuzzel --dmenu --only-match --accept-nth=1 --with-nth=2 \
+		--prompt="$1" --mesg="$2" --lines=12
+}
+
+field() {  # field ROOM KEY
+	awk -v r="$1" -v k="$2" '
+		/^[^ ]/ { room = $0; sub(/: *$/, "", room) }
+		room == r && $1 == k { print $3; exit }' "$status"
+}
+
+rooms() {
+	awk '/^[^ ]/ { room = $0; sub(/: *$/, "", room); print room }' "$status"
+}
+
+sonos_sink() {  # sonos_sink ROOM -> "sink-name state" of its AirPlay output
+	pactl list sinks | awk -v want="@$1" '
+		/^Sink #/ { name = state = desc = "" }
+		$1 == "Name:" { name = $2 }
+		$1 == "State:" { state = $2 }
+		$1 == "Description:" { desc = $0; sub(/^[^:]*: */, "", desc) }
+		desc != "" && substr(desc, length(desc) - length(want) + 1) == want {
+			print name, state; exit }'
+}
+
+adjust_volume() {  # adjust_volume ROOM +5
+	info=$(sonos_sink "$1")
+	sink=${info% *}
+	state=${info##* }
+	if [ -n "$sink" ] && [ "$state" = RUNNING ]; then
+		pactl set-sink-volume "$sink" "$2%"
+	else
+		sonos -l "$1" rv "$2"
+	fi
+}
+
+case "${1:-}" in
+"")
+	sonos -l _all_ info > "$status" 2>/dev/null || {
+		notify-send -t 2000 "Sonos" "no speakers found"
+		exit 1
+	}
+	menu=$(awk '
+		/^[^ ]/ { room = $0; sub(/: *$/, "", room) }
+		$1 == "volume" { vol = $3 }
+		$1 == "state" { state = $3 }
+		$1 == "grouped_or_paired" { grouped = $3 }
+		$1 == "zone_name" {
+			printf "%s\t%-20s %3s  %-8s%s\n", room, room, vol,
+				tolower(state), (grouped == "True" ? "  [grouped]" : "")
+		}' "$status" | LC_ALL=C sort -f)
+	room=$(printf '%s\n' "$menu" | pick 'sonos > ' 'pick a speaker')
+	[ -n "$room" ] || exit 0
+	exec "$0" actions "$room"
+	;;
+
+actions)
+	room=$2
+	vol=$(field "$room" volume)
+	state=$(field "$room" state)
+	grouped=$(field "$room" grouped_or_paired)
+	mesg="$room — volume $vol, $(printf '%s' "$state" | tr 'A-Z_' 'a-z-')$(
+		[ "$grouped" = True ] && printf ', in a group')"
+
+	{
+		printf '%s\t%s\n' \
+			volup    "Volume up" \
+			voldown  "Volume down" \
+			pauseplay "Play / pause" \
+			join     "Join another speaker…"
+		[ "$grouped" = True ] &&
+			printf '%s\t%s\n' ungroup "Leave the group"
+		printf '%s\t%s\n' \
+			party       "Party mode (all speakers follow $room)" \
+			ungroup_all "Ungroup everything"
+	} > "$status.actions"
+	action=$(pick "sonos: $room > " "$mesg" < "$status.actions")
+	case $action in
+	volup)   adjust_volume "$room" +5 ;;
+	voldown) adjust_volume "$room" -5 ;;
+	pauseplay) sonos -l "$room" pauseplay ;;
+	ungroup) sonos -l "$room" ungroup ;;
+	party)   sonos -l "$room" party_mode ;;
+	ungroup_all) sonos -l "$room" ungroup_all ;;
+	join)    exec "$0" join "$room" ;;
+	esac
+	;;
+
+join)
+	room=$2
+	mesg="$room will follow the speaker you pick"
+	menu=$(rooms | grep -vxF "$room" |
+		awk '{ printf "%s\t%s\n", $0, $0 }' | LC_ALL=C sort -f)
+	target=$(printf '%s\n' "$menu" | pick "join $room with > " "$mesg")
+	[ -n "$target" ] && sonos -l "$room" group "$target"
+	;;
+esac

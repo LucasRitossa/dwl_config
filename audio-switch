@@ -1,0 +1,38 @@
+#!/bin/sh
+# Switch the desktop audio output between the Yeti and the Sonos speakers.
+#
+# `pactl set-default-sink` only affects new streams, so this also moves every
+# running sink-input. The RAOP sinks are named raop_sink.<host>.<ip>.<port>, so
+# the Sonos rooms are found by their sink prefix rather than by name; HDMI
+# outputs are skipped on purpose.
+#
+# A freshly discovered RAOP sink sits at 100%, and PipeWire forwards that to the
+# speaker as its own volume the moment a stream starts. Drop a sink that is
+# still at 100% to 15% before switching to it; after that the level is whatever
+# you last set, restored by WirePlumber across logins.
+#
+# Bound to Super+S in dwl/config.h.
+set -u
+
+outputs=$(pactl list short sinks | cut -f2 |
+	grep -E '^(alsa_output\.usb-Blue_Microphones_Yeti|raop_sink\.)')
+[ -n "$outputs" ] || exit 1
+
+next=$(printf '%s\n' "$outputs" | awk -v cur="$(pactl get-default-sink)" '
+	{ s[NR] = $0 } $0 == cur { i = NR } END { print s[i % NR + 1] }')
+
+case $next in raop_sink.*)
+	pactl get-sink-volume "$next" | grep -q ' 100% ' &&
+		pactl set-sink-volume "$next" 15%
+esac
+
+pactl set-default-sink "$next"
+for id in $(pactl list short sink-inputs | cut -f1); do
+	pactl move-sink-input "$id" "$next"
+done
+
+# The RAOP sinks carry the AirPlay service name, "<device>@<room>"; strip both.
+name=$(pactl list sinks | awk -v n="$next" '
+	$1 == "Name:" { hit = ($2 == n) }
+	hit && $1 == "Description:" { sub(/^[^:]*: /, ""); sub(/^[^@]*@/, ""); print; exit }')
+notify-send -t 1500 "Audio output" "$name"
