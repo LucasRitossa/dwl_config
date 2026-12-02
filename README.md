@@ -212,8 +212,9 @@ Two small front-ends for the three Sonos speakers (Era 300 *Den*, Era 100 *Den 2
 Move 2), so neither needs the Sonos app. Both are fuzzel/`fuzzel --dmenu` based
 and bound in `dwl/config.h`.
 
-`audio-switch` (`Super+S`) cycles the default output: Yeti → Den → Den 2 →
-Move 2 → Yeti. It filters sinks to the Yeti and `raop_sink.*`, so HDMI outputs
+`audio-switch` (`Super+S`) cycles the default output through the Yeti and the
+three Sonos speakers (sink order, i.e. discovery order). It filters sinks to the
+Yeti and `raop_sink.*`, so HDMI outputs
 are skipped, and it moves every running sink-input to the new output because
 `pactl set-default-sink` only affects new streams. A RAOP sink that is still at
 100% is dropped to 15% first: PipeWire sends its sink volume to the speaker as
